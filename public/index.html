@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Virtual TCP Printer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Inter:wght@400;600;800&family=Courier+Prime&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #020617;
+            color: #94a3b8;
+        }
+        .receipt-paper {
+            font-family: 'Courier Prime', 'Fira Code', monospace;
+            background: #ffffff;
+            color: #1a1a1a;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+            position: relative;
+            width: var(--paper-width, 80mm);
+            transition: width 0.2s ease;
+        }
+        .receipt-paper::before {
+            content: '';
+            position: absolute;
+            top: -5px;
+            left: 0;
+            width: 100%;
+            height: 5px;
+            background: radial-gradient(circle at 5px 0, transparent 5px, #ffffff 6px);
+            background-size: 10px 5px;
+        }
+        .receipt-paper::after {
+            content: '';
+            position: absolute;
+            bottom: -5px;
+            left: 0;
+            width: 100%;
+            height: 5px;
+            background: radial-gradient(circle at 5px 5px, transparent 5px, #ffffff 6px);
+            background-size: 10px 5px;
+        }
+        .panel {
+            background: #0f172a;
+            border: 1px solid #1e293b;
+        }
+        pre {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            line-height: 1.1;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-6">
+    <!-- Header -->
+    <div class="w-full max-w-2xl panel rounded-xl p-5 mb-8 flex flex-col gap-4">
+        <div class="flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <div id="status-dot" class="w-3 h-3 rounded-full bg-red-500"></div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-200 tracking-tight">Printer Emulator</h1>
+                    <p class="text-[10px] text-slate-500 uppercase tracking-wider font-mono">PORT 9100 • TCP BRIDGE</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="clearReceipts()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-300 transition-colors">Clear</button>
+                <div id="connection-status" class="text-[10px] font-mono text-slate-600 bg-slate-900/50 px-2 py-1 rounded">DISCONNECTED</div>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-4 pt-4 border-t border-slate-800/50">
+            <div class="flex flex-col gap-1 flex-1">
+                <div class="flex justify-between text-[10px] font-bold text-slate-500 uppercase">
+                    <span>Largura da Bobina</span>
+                    <span><span id="width-display">80</span>mm</span>
+                </div>
+                <input type="range" id="width-slider" min="40" max="120" value="80" 
+                    class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-slate-400">
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Feed Section -->
+    <div id="receipts-container" class="w-full flex flex-col gap-8 items-center">
+        <!-- Receipts will appear here -->
+        <div id="empty-state" class="text-slate-700 mt-20 text-center">
+            <p class="text-sm font-medium">Listening for incoming data...</p>
+        </div>
+    </div>
+
+    <script>
+        const receiptsContainer = document.getElementById('receipts-container');
+        const emptyState = document.getElementById('empty-state');
+        const statusDot = document.getElementById('status-dot');
+        const connectionStatus = document.getElementById('connection-status');
+        const widthSlider = document.getElementById('width-slider');
+        const widthDisplay = document.getElementById('width-display');
+        
+        // Paper width logic
+        widthSlider.addEventListener('input', (e) => {
+            const mm = e.target.value;
+            widthDisplay.innerText = mm;
+            document.documentElement.style.setProperty('--paper-width', `${mm}mm`);
+        });
+
+        // Initialize width
+        document.documentElement.style.setProperty('--paper-width', `${widthSlider.value}mm`);
+
+        let socket;
+        function connect() {
+            socket = new WebSocket(`ws://${window.location.host}`);
+            
+            socket.onopen = () => {
+                statusDot.classList.remove('bg-red-500');
+                statusDot.classList.add('bg-emerald-600');
+                connectionStatus.innerText = 'ONLINE';
+                connectionStatus.classList.add('text-emerald-700');
+            };
+
+            socket.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'print') {
+                    addReceipt(data.content);
+                } else if (data.type === 'status' && data.message.includes('Clear')) {
+                    clearReceipts();
+                }
+            };
+
+            socket.onclose = () => {
+                statusDot.classList.add('bg-red-500');
+                statusDot.classList.remove('bg-emerald-600');
+                connectionStatus.innerText = 'OFFLINE';
+                connectionStatus.classList.remove('text-emerald-700');
+                setTimeout(connect, 3000);
+            };
+        }
+
+        function addReceipt(content) {
+            emptyState.style.display = 'none';
+            
+            const receipt = document.createElement('div');
+            receipt.className = 'receipt-paper w-full p-6 text-[13px] leading-tight opacity-0 transition-opacity duration-300';
+            
+            // Basic cleanup of control characters
+            const cleanContent = content
+                .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+                .replace(/\x1B[!-~]/g, '')
+                .replace(/\x1D[!-~]/g, '');
+            
+            receipt.innerHTML = `<pre>${cleanContent}</pre>`;
+            
+            receiptsContainer.prepend(receipt);
+            
+            // Trigger animation
+            setTimeout(() => receipt.classList.remove('opacity-0'), 10);
+            
+            if (receiptsContainer.children.length > 15) {
+                receiptsContainer.lastElementChild.remove();
+            }
+        }
+
+        function clearReceipts() {
+            const children = Array.from(receiptsContainer.children);
+            children.forEach(child => {
+                if (child.id !== 'empty-state') child.remove();
+            });
+            emptyState.style.display = 'block';
+        }
+
+        connect();
+    </script>
+
+</body>
+</html>

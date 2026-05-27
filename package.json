@@ -1,0 +1,17 @@
+{
+  "name": "virtual-tcp-printer",
+  "version": "1.0.0",
+  "description": "Virtual TCP printer bridge for Ideal Web receipts",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test-print.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.18.2",
+    "ws": "^8.13.0"
+  }
+}
